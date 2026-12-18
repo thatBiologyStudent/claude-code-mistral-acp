@@ -39,6 +39,13 @@ function writeJson(f, data) {
 // Our hook, wherever the folder was when it was installed.
 const isOurHook = (h) => typeof h?.command === "string" && /session-start\.mjs"?\s*$/.test(h.command) && /mistral/i.test(h.command);
 
+// Server env: the plugin manifest first, then a legacy root .mcp.json (old checkouts).
+function serverEnv() {
+  const fromPlugin = readJson(path.join(ROOT, ".claude-plugin", "plugin.json"), {}).mcpServers?.[SERVER_NAME]?.env;
+  if (fromPlugin) return fromPlugin;
+  return readJson(path.join(ROOT, ".mcp.json"), {}).mcpServers?.[SERVER_NAME]?.env ?? {};
+}
+
 // --- MCP server -------------------------------------------------------------
 const claudeJson = readJson(CLAUDE_JSON, {});
 claudeJson.mcpServers ??= {};
@@ -46,7 +53,7 @@ if (uninstall) {
   delete claudeJson.mcpServers[SERVER_NAME];
   say(`- removed MCP server "${SERVER_NAME}" from ${CLAUDE_JSON}`);
 } else {
-  const env = readJson(path.join(ROOT, ".mcp.json"), {}).mcpServers?.[SERVER_NAME]?.env ?? {};
+  const env = serverEnv();
   claudeJson.mcpServers[SERVER_NAME] = { type: "stdio", command: "node", args: [`${ROOT}/bridge/server.mjs`], env };
   say(`- MCP server "${SERVER_NAME}" -> ${ROOT}/bridge/server.mjs`);
 }
@@ -108,7 +115,7 @@ if (ignorePatterns.length) {
 // --- Prerequisites ----------------------------------------------------------
 const [major] = process.versions.node.split(".").map(Number);
 if (major < 18) say(`! Node ${process.versions.node} is too old: the bridge needs Node 18+.`);
-const agent = readJson(path.join(ROOT, ".mcp.json"), {}).mcpServers?.[SERVER_NAME]?.env?.MISTRAL_ACP_COMMAND || "vibe-acp";
+const agent = serverEnv().MISTRAL_ACP_COMMAND || "vibe-acp";
 try {
   execFileSync(process.platform === "win32" ? "where" : "which", [agent], { stdio: "ignore" });
   say(`- found ${agent}`);

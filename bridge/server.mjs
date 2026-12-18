@@ -698,7 +698,7 @@ const TOOLS = [
       properties: {
         model: { type: "string", description: "Model id from mistral_models." },
         thinking: { type: "string", description: "Thinking level offered for that model." },
-        reset: { type: "boolean", description: "Clear the saved choice and fall back to the .mcp.json default." },
+        reset: { type: "boolean", description: "Clear the saved choice and fall back to the default from .claude-plugin/plugin.json (mcpServers)." },
       },
     },
   },
@@ -833,7 +833,7 @@ async function callTool(name, args, opts = {}) {
   }
 }
 
-/** Saved choice (/mistral-model) wins over the .mcp.json default. */
+/** Saved choice (/mistral-model) wins over the plugin.json (mcpServers) default. */
 function defaultModel() {
   const saved = getModelPrefs();
   return { model: saved.model || CONFIG.model, thinking: saved.thinking || CONFIG.thinking };
@@ -893,7 +893,7 @@ async function listModels() {
   out.push(
     "",
     `Default for new sessions: model=${defaultModel().model || "(agent default)"}, thinking=${defaultModel().thinking || "(agent default)"}, agent=${CONFIG.agent || "(agent default)"}` +
-      (getModelPrefs().model ? " (saved with /mistral-model)" : " (from .mcp.json; change with /mistral-model)"),
+      (getModelPrefs().model ? " (saved with /mistral-model)" : " (from .claude-plugin/plugin.json; change with /mistral-model)"),
     "Note: the agent's approval mode is set by the bridge from mistral_run's `mode` (read-only/edit -> ask, full -> auto-approve)."
   );
   return out.join("\n");

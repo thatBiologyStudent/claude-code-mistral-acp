@@ -72,7 +72,7 @@ override beats the global switch. The `MISTRAL_DELEGATION=off` environment varia
 - `/mistral-model` lists the models Vibe offers right now, and lets you pick one.
 - `/mistral-model mistral-large-4-0 high` sets the model and thinking level directly. Both are
   checked against what Vibe offers.
-- `/mistral-model reset` goes back to the default in `.mcp.json`.
+- `/mistral-model reset` goes back to the default in `.claude-plugin/plugin.json` (`mcpServers`).
 
 If the saved model disappears later, because Mistral renamed or retired it, `mistral_run` doesn't
 fail. It uses Vibe's own default model and adds a warning to the result, so Claude can tell you to
@@ -84,9 +84,8 @@ Both settings are stored in `~/.claude/mistral-acp/delegation.json`, separately 
 
 | Path | Purpose |
 |---|---|
-| `.claude-plugin/plugin.json` | Plugin manifest |
+| `.claude-plugin/plugin.json` | Plugin manifest; its `mcpServers` starts the bridge as the `mistral-acp` MCP server |
 | `.claude-plugin/marketplace.json` | Local marketplace, so the folder can be installed directly |
-| `.mcp.json` | Starts the bridge as the `mistral-acp` MCP server |
 | `hooks/` | `SessionStart` hook that loads the delegation policy |
 | `bridge/server.mjs` | MCP server ↔ ACP client bridge. Node 18+, no dependencies |
 | `commands/` | `/mistral` (one-off tasks), `/mistral-delegation` (on/off), `/mistral-model` (model picker) |
@@ -111,6 +110,11 @@ Both settings are stored in `~/.claude/mistral-acp/delegation.json`, separately 
 - It registers the bridge as the `mistral-acp` MCP server in `~/.claude.json`.
 - It adds the SessionStart hook to `~/.claude/settings.json`.
 - It copies the slash commands to `~/.claude/commands/`.
+
+There is deliberately no root `.mcp.json` in this repo: Claude Code opened in this folder would
+read it as a project MCP config, and its unexpanded `${CLAUDE_PLUGIN_ROOT}` path would override
+the installed `mistral-acp` server. The server definition lives in `.claude-plugin/plugin.json`
+(`mcpServers`) instead.
 
 Both settings files are backed up first (`*.bak-mistral-<time>`). It's safe to run again; the
 paths are updated if you move the folder.
@@ -186,7 +190,7 @@ File reads and writes that go through the bridge (`fs/*`) are always confined to
 
 ## Configuration
 
-Set these environment variables in `.mcp.json`. With `install.mjs`, they are copied into
+Set these environment variables in `.claude-plugin/plugin.json` (`mcpServers`). With `install.mjs`, they are copied into
 `~/.claude.json` at install time, so run `node install.mjs` again after changing them.
 
 | Variable | Default | Meaning |
@@ -211,13 +215,18 @@ node test/smoke.mjs
 ```
 
 ```powershell
+node test/install.mjs
+```
+
+```powershell
 node test/smoke.mjs --real "Reply with exactly: pong"
 ```
 
 The first runs against `test/fake-agent.mjs`, checking the handshake, modes and permissions,
 the model switcher and its fallback, the delegation switch and the hook, plus the live
-progress notifications and the live log (content, rotation, on/off). The second runs one
-read-only prompt through the real `vibe-acp`.
+progress notifications and the live log (content, rotation, on/off). The second runs
+`install.mjs` against a throwaway home folder and checks the server env it writes. The third
+runs one read-only prompt through the real `vibe-acp`.
 
 ## Limitations
 
