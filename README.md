@@ -167,8 +167,9 @@ tail -f ~/.claude/mistral-acp/live.log   # macOS / Linux
 ```
 
 When delegation is on (the default), Claude opens this log in a Terminal tab titled
-`Mistral live log` automatically, in the same message as its first `mistral_run` call —
-handy in clients like the desktop app that don't show MCP progress notifications.
+`Mistral live log` automatically and brings the Terminal panel into view, around its
+first `mistral_run` call — handy in clients like the desktop app that don't show MCP
+progress notifications.
 
 The log contains a header per turn, the prompt, Mistral's message text as it streams,
 `[tool]` lines, `[plan]` checklists and a `----- done in N s -----` footer. Thoughts are
