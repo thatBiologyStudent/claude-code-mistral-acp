@@ -10,7 +10,9 @@
         "MISTRAL_ACP_THINKING": "",
         "MISTRAL_ACP_AGENT": "",
         "MISTRAL_ACP_DEFAULT_MODE": "read-only",
-        "MISTRAL_ACP_TIMEOUT_MS": "1800000"
+        "MISTRAL_ACP_TIMEOUT_MS": "1800000",
+        "MISTRAL_ACP_PROGRESS_MS": "500",
+        "MISTRAL_ACP_LIVE_LOG": ""
       }
     }
   }

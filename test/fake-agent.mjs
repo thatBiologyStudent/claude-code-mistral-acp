@@ -34,8 +34,25 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   }
   if (method === "session/prompt") {
     const sid = params.sessionId;
+    if (params.prompt[0].text.includes("glue")) {
+      // Text, tool call, text — with pauses so the bridge's progress throttle
+      // sends each piece (smoke test: pre/post-tool text must not glue).
+      update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PRE-TOOL alpha beta" } });
+      update(sid, { sessionUpdate: "tool_call", toolCallId: "t9", title: "Read input.txt", kind: "read", status: "pending", locations: [{ path: "input.txt" }] });
+      await new Promise((r) => setTimeout(r, 700));
+      update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t9", status: "completed" });
+      update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "POST-TOOL gamma delta" } });
+      await new Promise((r) => setTimeout(r, 1200));
+      return send({ id, result: { stopReason: "end_turn" } });
+    }
     const settings = config.map((o) => `${o.id}=${o.currentValue}`).join(",");
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `[${settings}] ` } });
+    update(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "hmm, what should I do" } });
+    update(sid, { sessionUpdate: "plan", entries: [
+      { content: "Read input.txt", status: "completed" },
+      { content: "Edit output.txt", status: "in_progress" },
+      { content: "Report back", status: "pending" },
+    ] });
     const read = await request("fs/read_text_file", { sessionId: sid, path: "input.txt" });
     update(sid, { sessionUpdate: "tool_call", toolCallId: "t1", title: "Edit output.txt", kind: "edit", status: "pending", locations: [{ path: "output.txt" }] });
     const perm = await request("session/request_permission", {

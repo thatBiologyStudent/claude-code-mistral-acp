@@ -7,10 +7,11 @@
 // stdout belongs to MCP; all diagnostics go to stderr.
 
 import { spawn } from "node:child_process";
+import { appendFileSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import readline from "node:readline";
-import { effective, setDelegation, readPolicy, OFF_NOTE, STATE_FILE, getModelPrefs, setModelPrefs } from "../lib/delegation-state.mjs";
+import { effective, setDelegation, readPolicy, OFF_NOTE, STATE_FILE, LIVE_LOG_FILE, getModelPrefs, setModelPrefs } from "../lib/delegation-state.mjs";
 
 const CONFIG = {
   command: process.env.MISTRAL_ACP_COMMAND || "vibe-acp",
@@ -23,6 +24,18 @@ const CONFIG = {
   agent: process.env.MISTRAL_ACP_AGENT || "",
 };
 const MODES = ["read-only", "edit", "full"];
+// Minimum ms between MCP progress notifications for text/thought events
+// (tool and plan events are always sent immediately).
+const PROGRESS_MS = Number(process.env.MISTRAL_ACP_PROGRESS_MS) || 500;
+// Live transcript of each mistral_run turn. Unset/empty = default path,
+// "off" = disabled, anything else = that path.
+function resolveLiveLog() {
+  const v = process.env.MISTRAL_ACP_LIVE_LOG;
+  if (v === undefined || v.trim() === "") return LIVE_LOG_FILE;
+  if (v.trim().toLowerCase() === "off") return null;
+  return path.resolve(v);
+}
+const LIVE_LOG = resolveLiveLog();
 // The agent's own approval mode for each bridge mode. With "ask", Vibe sends
 // permission requests to the bridge, which enforces read-only/edit. "full"
 // lets Vibe run everything without asking.
@@ -269,7 +282,7 @@ class AcpClient {
     else opt.currentValue = value;
   }
 
-  async prompt(sessionId, text, mode, settings = {}) {
+  async prompt(sessionId, text, mode, settings = {}, opts = {}) {
     const s = this.sessions.get(sessionId);
     if (!s) throw new Error(`Unknown session_id ${sessionId} (the agent may have restarted). Omit session_id to start a new session.`);
     if (s.turn) throw new Error(`Session ${sessionId} is already busy with another prompt.`);
@@ -294,7 +307,7 @@ class AcpClient {
       }
     }
     s.mode = mode;
-    const turn = { text: "", thoughts: 0, toolCalls: new Map(), plan: null, written: [], denied: [], warnings };
+    const turn = { text: "", thoughts: 0, toolCalls: new Map(), plan: null, written: [], denied: [], warnings, onEvent: opts.onEvent ?? null };
     s.turn = turn;
 
     let timer;
@@ -321,6 +334,16 @@ class AcpClient {
   }
 
   // --- agent -> client notifications -------------------------------------
+  /** Deliver a turn event to the listener; a listener failure never breaks the turn. */
+  #emit(turn, ev) {
+    if (!turn.onEvent) return;
+    try {
+      turn.onEvent(ev);
+    } catch (e) {
+      log(`turn event listener failed: ${e?.message ?? e}`);
+    }
+  }
+
   #onAgentNotification(method, params) {
     if (method !== "session/update") return;
     const session = this.sessions.get(params.sessionId);
@@ -331,21 +354,28 @@ class AcpClient {
     if (!turn || !u) return;
     switch (u.sessionUpdate) {
       case "agent_message_chunk":
-        if (u.content?.type === "text") turn.text += u.content.text;
+        if (u.content?.type === "text") {
+          turn.text += u.content.text;
+          this.#emit(turn, { type: "text", text: u.content.text });
+        }
         break;
       case "agent_thought_chunk":
         turn.thoughts++;
+        this.#emit(turn, { type: "thought" });
         break;
-      case "tool_call":
+      case "tool_call": {
         // Keep the text before and after a tool call as separate paragraphs.
         if (turn.text && !turn.text.endsWith("\n\n")) turn.text = turn.text.replace(/\n*$/, "\n\n");
-        turn.toolCalls.set(u.toolCallId, {
+        const tc = {
           title: u.title ?? "tool",
           kind: u.kind ?? "other",
           status: u.status ?? "pending",
           locations: (u.locations ?? []).map((l) => l.path),
-        });
+        };
+        turn.toolCalls.set(u.toolCallId, tc);
+        this.#emit(turn, { type: "tool", id: u.toolCallId, ...tc });
         break;
+      }
       case "tool_call_update": {
         const tc = turn.toolCalls.get(u.toolCallId) ?? { title: "tool", kind: "other", locations: [] };
         if (u.title) tc.title = u.title;
@@ -353,10 +383,12 @@ class AcpClient {
         if (u.status) tc.status = u.status;
         if (u.locations) tc.locations = u.locations.map((l) => l.path);
         turn.toolCalls.set(u.toolCallId, tc);
+        this.#emit(turn, { type: "tool", id: u.toolCallId, ...tc });
         break;
       }
       case "plan":
         turn.plan = u.entries ?? null;
+        this.#emit(turn, { type: "plan", entries: u.entries ?? [] });
         break;
     }
   }
@@ -431,6 +463,192 @@ function isInside(root, p) {
 function confine(root, p) {
   if (!isInside(root, p)) throw rpcError(-32000, `Path is outside the session directory: ${p}`);
   return path.resolve(root, p);
+}
+
+// ---------------------------------------------------------------------------
+// Live progress: MCP notifications/progress + a human-readable log file
+// ---------------------------------------------------------------------------
+
+/** One short single-line message, max ~120 chars. */
+function oneLine(s, max = 120) {
+  const flat = String(s ?? "").replace(/\s*\n+\s*/g, " ").replace(/\s+/g, " ").trim();
+  return flat.length > max ? flat.slice(0, max - 1) + "…" : flat;
+}
+
+/**
+ * Sends MCP notifications/progress for one turn. Tool and plan events go out
+ * immediately; text/thought events are coalesced to at most one per
+ * PROGRESS_MS window, latest wins. Failures never break the run.
+ */
+class ProgressSender {
+  constructor(peer, progressToken) {
+    this.peer = peer;
+    this.token = progressToken;
+    this.count = 0;
+    this.lastSent = 0;
+    this.pending = null;
+    this.timer = null;
+    this.text = "";
+  }
+
+  #send(message) {
+    try {
+      this.peer.notify("notifications/progress", {
+        progressToken: this.token,
+        progress: ++this.count,
+        message: oneLine(message),
+      });
+      this.lastSent = Date.now();
+    } catch {
+      // A notification failure must never break the run.
+    }
+  }
+
+  #throttled(message) {
+    this.pending = message;
+    const wait = PROGRESS_MS - (Date.now() - this.lastSent);
+    if (wait <= 0) this.#flush();
+    else if (!this.timer) {
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        this.#flush();
+      }, wait);
+      this.timer.unref?.();
+    }
+  }
+
+  #flush() {
+    if (this.pending == null) return;
+    const m = this.pending;
+    this.pending = null;
+    this.#send(m);
+  }
+
+  event(ev) {
+    switch (ev.type) {
+      case "tool": {
+        // Text before and after a tool call are separate paragraphs: end the
+        // accumulated text so the "last line" after the call is the new text.
+        if (this.text && !this.text.endsWith("\n")) this.text += "\n";
+        let m = `Mistral: ${ev.title} [${ev.status}]`;
+        const loc = ev.locations?.[0];
+        if (loc && !String(ev.title).includes(loc)) m += ` — ${loc}`;
+        this.#send(m);
+        break;
+      }
+      case "plan": {
+        const entries = ev.entries ?? [];
+        const done = entries.filter((e) => e.status === "completed").length;
+        const now = entries.find((e) => e.status === "in_progress");
+        this.#send(`Mistral plan: ${done}/${entries.length} done` + (now ? ` — now: ${now.content}` : ""));
+        break;
+      }
+      case "text": {
+        this.text += ev.text;
+        const lines = this.text.split("\n").map((l) => l.trim()).filter(Boolean);
+        const last = lines[lines.length - 1];
+        if (last) this.#throttled(`Mistral: ${last}`);
+        break;
+      }
+      case "thought":
+        this.#throttled("Mistral is thinking…");
+        break;
+    }
+  }
+
+  /** Final notification when the turn ends; drops anything still coalesced. */
+  finish(outcome) {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.pending = null;
+    this.#send(outcome === "done" ? "Mistral: done" : "Mistral: error");
+  }
+}
+
+const LIVE_LOG_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Appends a human-readable transcript of one mistral_run turn to the live log
+ * file. Uses appendFileSync per event; logging never throws (first failure is
+ * reported once to stderr and logging then stays silent).
+ */
+class LiveLog {
+  constructor(file) {
+    this.file = file;
+    this.failed = false;
+    this.thinking = false;
+    this.toolStatus = new Map();
+    this.t0 = Date.now();
+  }
+
+  #append(s) {
+    if (this.failed) return;
+    try {
+      appendFileSync(this.file, s);
+    } catch (e) {
+      this.failed = true;
+      log(`live log disabled after write error: ${e?.message ?? e}`);
+    }
+  }
+
+  start({ sessionId, mode, model, cwd, prompt }) {
+    this.t0 = Date.now();
+    try {
+      mkdirSync(path.dirname(this.file), { recursive: true });
+      // Rotate: a log over 2 MB at turn start becomes live.log.1.
+      if (statSync(this.file).size > LIVE_LOG_MAX_BYTES) {
+        rmSync(this.file + ".1", { force: true });
+        renameSync(this.file, this.file + ".1");
+      }
+    } catch {
+      // Missing file, or rotation failed: just keep appending.
+    }
+    this.#append(`\n===== ${new Date().toISOString()} mistral_run session ${sessionId} (${mode}, ${model}) cwd ${cwd} =====\n`);
+    let p = String(prompt ?? "");
+    const cut = p.length > 300;
+    if (cut) p = p.slice(0, 300);
+    this.#append(p.split("\n").map((l) => "> " + l).join("\n") + (cut ? "…" : "") + "\n");
+  }
+
+  event(ev) {
+    switch (ev.type) {
+      case "text":
+        this.thinking = false;
+        this.#append(ev.text);
+        break;
+      case "thought":
+        // Thoughts are not logged; one marker per thinking stretch.
+        if (!this.thinking) {
+          this.thinking = true;
+          this.#append("\n[thinking…]\n");
+        }
+        break;
+      case "tool": {
+        this.thinking = false;
+        const prev = this.toolStatus.get(ev.id);
+        this.toolStatus.set(ev.id, ev.status);
+        const loc = ev.locations?.[0] ?? "";
+        if (prev === undefined || ((ev.status === "completed" || ev.status === "failed") && ev.status !== prev)) {
+          this.#append(`\n[tool] ${ev.title} (${ev.kind}) ${ev.status}${loc ? " " + loc : ""}\n`);
+        }
+        break;
+      }
+      case "plan": {
+        this.thinking = false;
+        const mark = { completed: "[x]", in_progress: "[>]", pending: "[ ]" };
+        const line = (ev.entries ?? []).map((e) => `${mark[e.status] ?? "[ ]"} ${e.content}`).join("  ");
+        this.#append(`\n[plan] ${line}\n`);
+        break;
+      }
+    }
+  }
+
+  end({ stopReason, error }) {
+    const secs = ((Date.now() - this.t0) / 1000).toFixed(1);
+    this.#append(error ? `\n----- error: ${oneLine(error, 300)} -----\n` : `\n----- done in ${secs} s (${stopReason}) -----\n`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -528,7 +746,7 @@ function formatResult(sessionId, r, mode) {
   return out.join("\n");
 }
 
-async function callTool(name, args) {
+async function callTool(name, args, opts = {}) {
   if (name === "mistral_reset") {
     acp.stop();
     return { content: [{ type: "text", text: "Mistral agent stopped; sessions cleared." }] };
@@ -582,13 +800,36 @@ async function callTool(name, args) {
         agent: args.agent || CONFIG.agent,
         soft: [!args.model && "model", !args.thinking && "thinking", !args.agent && "agent"].filter(Boolean),
       };
+  let live = null;
   try {
     if (!sessionId) sessionId = await acp.newSession(cwd, mode);
-    const r = await acp.prompt(sessionId, String(args.prompt ?? ""), mode, settings);
-    return { content: [{ type: "text", text: formatResult(sessionId, r, mode) }] };
+    live = LIVE_LOG ? new LiveLog(LIVE_LOG) : null;
+    const progress = opts.progressToken != null ? new ProgressSender(mcp, opts.progressToken) : null;
+    const onEvent = (ev) => {
+      progress?.event(ev);
+      live?.event(ev);
+    };
+    live?.start({
+      sessionId,
+      mode,
+      model: settings.model || acp.getOption(sessionId, "model")?.currentValue || "(agent default)",
+      cwd,
+      prompt: args.prompt,
+    });
+    let r;
+    try {
+      r = await acp.prompt(sessionId, String(args.prompt ?? ""), mode, settings, { onEvent });
+    } catch (e) {
+      live?.end({ error: e.message });
+      progress?.finish("error");
+      throw e;
+    }
+    live?.end({ stopReason: r.stopReason });
+    progress?.finish("done");
+    return { content: [{ type: "text", text: formatResult(sessionId, r, mode) + (live ? `\nLive log: ${live.file}` : "") }] };
   } catch (e) {
     const partial = e.partial ? "\n\nPartial output before the error:\n" + formatResult(sessionId, e.partial, mode) : "";
-    return { isError: true, content: [{ type: "text", text: `Mistral ACP error: ${e.message}${partial}` }] };
+    return { isError: true, content: [{ type: "text", text: `Mistral ACP error: ${e.message}${partial}` + (live ? `\nLive log: ${live.file}` : "") }] };
   }
 }
 
@@ -672,7 +913,7 @@ mcp.requestHandler = async (method, params) => {
     case "tools/list":
       return { tools: TOOLS };
     case "tools/call":
-      return callTool(params.name, params.arguments ?? {});
+      return callTool(params.name, params.arguments ?? {}, { progressToken: params._meta?.progressToken });
     default:
       throw rpcError(-32601, `Method not found: ${method}`);
   }

@@ -142,6 +142,30 @@ Since Claude calls `mistral_run` constantly, you may want to allow it without a 
 Add `"mcp__mistral-acp__mistral_run"` to `permissions.allow` in `~/.claude/settings.json`
 (or `"mcp__plugin_mistral-acp_mistral-acp__mistral_run"` for the plugin install).
 
+## Watching Mistral work
+
+While `mistral_run` runs, the bridge sends MCP progress notifications, so Claude Code
+can show a live status line in the tool call row (e.g. `Mistral: Editing src/a.js
+[in_progress]`, `Mistral plan: 1/3 done — now: ...`, `Mistral is thinking…`, then
+`Mistral: done`). Showing these messages depends on the client version; older clients
+simply ignore them.
+
+Every turn also appends a human-readable transcript to a live log file — default
+`~/.claude/mistral-acp/live.log` (rotated to `live.log.1` when it grows past 2 MB).
+The `mistral_run` result ends with a `Live log: <path>` line pointing at it. Watch it live:
+
+```powershell
+Get-Content "$HOME\.claude\mistral-acp\live.log" -Wait -Tail 30
+```
+
+```bash
+tail -f ~/.claude/mistral-acp/live.log   # macOS / Linux
+```
+
+The log contains a header per turn, the prompt, Mistral's message text as it streams,
+`[tool]` lines, `[plan]` checklists and a `----- done in N s -----` footer. Thoughts are
+not logged (only a `[thinking…]` marker). Disable it with `MISTRAL_ACP_LIVE_LOG=off`.
+
 ## Modes and permissions
 
 `mode` sets Vibe's own approval mode (`read-only`/`edit` use Vibe's `ask` mode, and `full` uses
@@ -174,6 +198,8 @@ Set these environment variables in `.mcp.json`. With `install.mjs`, they are cop
 | `MISTRAL_ACP_AGENT` | *(empty)* | Vibe agent profile (see `mistral_models`) |
 | `MISTRAL_ACP_DEFAULT_MODE` | `read-only` | Mode used when the call doesn't specify one |
 | `MISTRAL_ACP_TIMEOUT_MS` | `1800000` | Per-prompt timeout. Sends `session/cancel` when exceeded |
+| `MISTRAL_ACP_PROGRESS_MS` | `500` | Minimum ms between MCP progress notifications for text/thought updates (tool and plan updates are always sent immediately) |
+| `MISTRAL_ACP_LIVE_LOG` | *(empty)* | Live transcript file. Empty = default `~/.claude/mistral-acp/live.log`; `off` = disabled; any other value = that path |
 
 Long tasks can also hit Claude Code's own MCP tool timeout. Raise it with the
 `MCP_TOOL_TIMEOUT` environment variable (in ms) if needed.
@@ -189,13 +215,16 @@ node test/smoke.mjs --real "Reply with exactly: pong"
 ```
 
 The first runs against `test/fake-agent.mjs`, checking the handshake, modes and permissions,
-the model switcher and its fallback, the delegation switch and the hook. The second runs one read-only prompt through the real `vibe-acp`.
+the model switcher and its fallback, the delegation switch and the hook, plus the live
+progress notifications and the live log (content, rotation, on/off). The second runs one
+read-only prompt through the real `vibe-acp`.
 
 ## Limitations
 
 - ACP `terminal/*` is not implemented (it's advertised as unsupported). Vibe runs
   commands with its own tool instead.
-- There are no streaming progress updates to Claude Code. The tool returns when Mistral's turn ends.
+- MCP progress notifications during `mistral_run` depend on the client displaying
+  them; the live log file works everywhere.
 - Images and other non-text content in Mistral's replies are dropped. Only text is returned.
 
 ## License
