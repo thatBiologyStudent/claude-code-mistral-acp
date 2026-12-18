@@ -1,0 +1,13 @@
+{
+  "name": "mistral-acp",
+  "version": "0.1.0",
+  "description": "Delegate coding tasks from Claude Code to Mistral Vibe (or any ACP agent) through an MCP-to-ACP bridge.",
+  "keywords": [
+    "mistral",
+    "vibe",
+    "acp",
+    "agent-client-protocol",
+    "delegation"
+  ],
+  "repository": "https://github.com/thatBiologyStudent/claude-code-mistral-acp"
+}

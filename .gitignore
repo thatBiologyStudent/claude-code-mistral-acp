@@ -1,0 +1,4 @@
+node_modules/
+*.bak-mistral-*
+.claudestral/
+.claude/settings.local.json

@@ -1,0 +1,11 @@
+{
+  "name": "mistral-addon-local",
+  "owner": { "name": "local" },
+  "plugins": [
+    {
+      "name": "mistral-acp",
+      "source": "./",
+      "description": "Delegate coding tasks from Claude Code to Mistral Vibe over ACP."
+    }
+  ]
+}

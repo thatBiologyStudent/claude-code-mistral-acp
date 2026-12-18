@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "mistral-acp": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bridge/server.mjs"],
+      "env": {
+        "MISTRAL_ACP_COMMAND": "vibe-acp",
+        "MISTRAL_ACP_ARGS": "[]",
+        "MISTRAL_ACP_MODEL": "mistral-5-0-flash",
+        "MISTRAL_ACP_THINKING": "",
+        "MISTRAL_ACP_AGENT": "",
+        "MISTRAL_ACP_DEFAULT_MODE": "read-only",
+        "MISTRAL_ACP_TIMEOUT_MS": "1800000"
+      }
+    }
+  }
+}
