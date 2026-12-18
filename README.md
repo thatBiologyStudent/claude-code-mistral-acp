@@ -197,3 +197,12 @@ the model switcher and its fallback, the delegation switch and the hook. The sec
   commands with its own tool instead.
 - There are no streaming progress updates to Claude Code. The tool returns when Mistral's turn ends.
 - Images and other non-text content in Mistral's replies are dropped. Only text is returned.
+
+## License
+
+Copyright © 2026 thatBiologyStudent.
+
+This project is free software, licensed under the
+[GNU General Public License v3.0 or later](LICENSE) (GPL-3.0-or-later). You may use, change and
+share it. If you distribute it or a modified version, you must release the source under the same
+license and keep the copyright notices.

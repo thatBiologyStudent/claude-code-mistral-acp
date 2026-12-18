@@ -9,5 +9,6 @@
     "agent-client-protocol",
     "delegation"
   ],
-  "repository": "https://github.com/thatBiologyStudent/claude-code-mistral-acp"
+  "repository": "https://github.com/thatBiologyStudent/claude-code-mistral-acp",
+  "license": "GPL-3.0-or-later"
 }
