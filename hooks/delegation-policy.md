@@ -8,6 +8,18 @@ The user has set up this division of labour and wants it followed for every task
 
 Questions, explanations, investigation, reviews without changes, and git operations are not implementation: handle them yourself as usual.
 
+## Live log
+
+The desktop app doesn't show MCP progress notifications, so once per session — in the same message as your first `mistral_run` call (parallel tool calls) — open the live log in the user's Terminal panel with the `run_in_terminal` tool (full name `mcp__terminal__run_in_terminal`; load it with ToolSearch if deferred): title `Mistral live log`, cwd = the project root, command:
+- Windows: `Get-Content -LiteralPath '{{LIVE_LOG}}' -Encoding UTF8 -Wait -Tail 30`
+- macOS/Linux: `tail -n 30 -F '{{LIVE_LOG}}'`
+
+The tool only accepts literal paths, so use exactly this path.
+
+Don't open a second one: if the tab is already running (check with `list_terminal_tabs`), skip. If the user closed it or said they don't want it, don't reopen it this session.
+
+If there is no terminal tool, or the call is refused, tell the user the command once in a code block and carry on. Never let this block the delegation.
+
 ## The loop
 
 1. **Plan.** Investigate the codebase yourself (read-only) until you can write a concrete brief:

@@ -126,6 +126,11 @@ if (real) {
     return JSON.parse(out).hookSpecificOutput.additionalContext;
   };
   check(hook(dir).startsWith("# Workflow"), "hook: on by default");
+  const hookCtx = hook(dir);
+  const hookLiveLog = path.join(fakeHome, ".claude", "mistral-acp", "live.log");
+  check(hookCtx.includes(hookLiveLog), "hook: policy contains the resolved live log path");
+  check(!hookCtx.includes("{{LIVE_LOG}}"), "hook: no {{LIVE_LOG}} placeholder left in output");
+  check(existsSync(hookLiveLog), "hook: live log file created in the temp home");
   const off = await call("tools/call", { name: "mistral_delegation", arguments: { action: "off", cwd: dir } });
   check(text(off).includes("Effective for") && text(off).includes("OFF") && text(off).includes("Disregard"), "delegation off (global) tells session to stop");
   check(hook(dir).startsWith("Mistral delegation is OFF"), "hook: off after global off");

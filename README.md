@@ -159,12 +159,16 @@ Every turn also appends a human-readable transcript to a live log file — defau
 The `mistral_run` result ends with a `Live log: <path>` line pointing at it. Watch it live:
 
 ```powershell
-Get-Content "$HOME\.claude\mistral-acp\live.log" -Wait -Tail 30
+Get-Content "$HOME\.claude\mistral-acp\live.log" -Encoding UTF8 -Wait -Tail 30
 ```
 
 ```bash
 tail -f ~/.claude/mistral-acp/live.log   # macOS / Linux
 ```
+
+When delegation is on (the default), Claude opens this log in a Terminal tab titled
+`Mistral live log` automatically, in the same message as its first `mistral_run` call —
+handy in clients like the desktop app that don't show MCP progress notifications.
 
 The log contains a header per turn, the prompt, Mistral's message text as it streams,
 `[tool]` lines, `[plan]` checklists and a `----- done in N s -----` footer. Thoughts are
